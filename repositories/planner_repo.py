@@ -115,13 +115,36 @@ async def repo_get_user_plan_role(conn, plan_id: str, accountid: str) -> Optiona
                 WHEN EXISTS (
                     SELECT 1
                     FROM jsonb_array_elements(COALESCE(e.chain_settings->'sectors', '[]'::jsonb)) sec
-                    WHERE sec->>'id' = (e.chain_settings->'planSectors'->>bp.id::text)
+                    WHERE (
+                        sec->>'id' = (e.chain_settings->'planSectors'->>bp.id::text)
+                        OR EXISTS (
+                            SELECT 1
+                            FROM jsonb_array_elements(COALESCE(sec->'coopAssignments', '[]'::jsonb)) ca
+                            WHERE ca->>'mode' = 'live' AND ca->>'planId' = bp.id::text
+                        )
+                    )
                       AND EXISTS (
                           SELECT 1
                           FROM jsonb_array_elements(COALESCE(sec->'members', '[]'::jsonb)) sm
                           WHERE sm->>'accountid' = $2::text
                             AND sm->>'role' = 'viewer'
                             AND COALESCE(sm->>'status', 'accepted') = 'accepted'
+                      )
+                ) OR EXISTS (
+                    SELECT 1
+                    FROM empires e2,
+                         jsonb_array_elements(COALESCE(e2.chain_settings->'sectors', '[]'::jsonb)) sec2
+                    WHERE EXISTS (
+                        SELECT 1
+                        FROM jsonb_array_elements(COALESCE(sec2->'coopAssignments', '[]'::jsonb)) ca2
+                        WHERE ca2->>'mode' = 'live' AND ca2->>'planId' = bp.id::text
+                    )
+                      AND EXISTS (
+                          SELECT 1
+                          FROM jsonb_array_elements(COALESCE(sec2->'members', '[]'::jsonb)) sm2
+                          WHERE sm2->>'accountid' = $2::text
+                            AND sm2->>'role' = 'viewer'
+                            AND COALESCE(sm2->>'status', 'accepted') = 'accepted'
                       )
                 ) THEN 'viewer'
                 ELSE NULL
@@ -655,7 +678,12 @@ async def repo_get_planner_bootstrap(conn, accountid: str) -> Dict[str, Any]:
                     if cpid and cpid not in admin_sector_plan_ids:
                         admin_sector_plan_ids.append(cpid)
     for meta in shared_sector_meta.values():
-        if meta["role"] in ("owner", "admin"):
+        is_accepted_viewer = meta["role"] == "viewer" and any(
+            str(m.get("accountid") or "") == str(accountid)
+            and (m.get("status") or "accepted") == "accepted"
+            for m in (meta["sector"].get("members") or [])
+        )
+        if meta["role"] in ("owner", "admin") or is_accepted_viewer:
             sid = meta["sector"]["id"]
             for pid, ps_sid in (meta["planSectors"] or {}).items():
                 if ps_sid == sid and pid not in admin_sector_plan_ids:
@@ -1115,13 +1143,36 @@ async def repo_get_plan(conn, plan_id: str, accountid: str) -> Optional[Dict[str
                 WHEN EXISTS (
                     SELECT 1
                     FROM jsonb_array_elements(COALESCE(e.chain_settings->'sectors', '[]'::jsonb)) sec
-                    WHERE sec->>'id' = (e.chain_settings->'planSectors'->>bp.id::text)
+                    WHERE (
+                        sec->>'id' = (e.chain_settings->'planSectors'->>bp.id::text)
+                        OR EXISTS (
+                            SELECT 1
+                            FROM jsonb_array_elements(COALESCE(sec->'coopAssignments', '[]'::jsonb)) ca
+                            WHERE ca->>'mode' = 'live' AND ca->>'planId' = bp.id::text
+                        )
+                    )
                       AND EXISTS (
                           SELECT 1
                           FROM jsonb_array_elements(COALESCE(sec->'members', '[]'::jsonb)) sm
                           WHERE sm->>'accountid' = $2::text
                             AND sm->>'role' = 'viewer'
                             AND COALESCE(sm->>'status', 'accepted') = 'accepted'
+                      )
+                ) OR EXISTS (
+                    SELECT 1
+                    FROM empires e2,
+                         jsonb_array_elements(COALESCE(e2.chain_settings->'sectors', '[]'::jsonb)) sec2
+                    WHERE EXISTS (
+                        SELECT 1
+                        FROM jsonb_array_elements(COALESCE(sec2->'coopAssignments', '[]'::jsonb)) ca2
+                        WHERE ca2->>'mode' = 'live' AND ca2->>'planId' = bp.id::text
+                    )
+                      AND EXISTS (
+                          SELECT 1
+                          FROM jsonb_array_elements(COALESCE(sec2->'members', '[]'::jsonb)) sm2
+                          WHERE sm2->>'accountid' = $2::text
+                            AND sm2->>'role' = 'viewer'
+                            AND COALESCE(sm2->>'status', 'accepted') = 'accepted'
                       )
                 ) THEN 'viewer'
                 WHEN bp.is_public = true THEN 'viewer'
