@@ -802,6 +802,7 @@ CREATE TABLE IF NOT EXISTS cx_brokers (
     askprice numeric DEFAULT 105.0,
     bidamount integer DEFAULT 10,
     bidprice numeric DEFAULT 95.0,
+    traded integer DEFAULT 0,
     xata_updatedat timestamp with time zone DEFAULT now()
 );
 
@@ -823,6 +824,7 @@ CREATE TABLE IF NOT EXISTS cx_brokers_buy_orders (
 
 CREATE TABLE IF NOT EXISTS cx_brokers_sell_orders (
     brokermaterialid text,
+    amount numeric DEFAULT 0,
     priceamount numeric DEFAULT 100.0,
     tradername text DEFAULT 'Insitor Cooperative Market Maker'
 );
