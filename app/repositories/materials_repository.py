@@ -5,8 +5,9 @@ class MaterialsRepository:
 
     async def get_all_materials(self):
         query = """
-            SELECT materialid, ticker, name, resource, category
-            FROM materials
+            SELECT m.materialid, m.ticker, m.name, m.resource, COALESCE(mc.name, m.category) AS category
+            FROM materials m
+            LEFT JOIN material_categories mc ON m.category = mc.id
         """
         return await self.db.fetch_rows(query)
 

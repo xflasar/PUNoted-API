@@ -330,19 +330,55 @@ def convert_site_platforms_data(raw_records: List[Dict[str, Any]]) -> List[Dict[
     return converted_records
 
 
-def convert_site_experts_data(raw_records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Converts raw data to match the 'site_experts' table schema."""
+def convert_site_experts_data(raw_data: Any) -> List[Dict[str, Any]]:
+    """Converts EXPERTS_EXPERTS payload or list to match the 'site_experts' table schema."""
+    if isinstance(raw_data, list):
+        converted_records = []
+        for record in raw_data:
+            site_id = record.get("siteId") or record.get("siteid")
+            category = record.get("category")
+            if not site_id or not category:
+                continue
+            converted_records.append(
+                {
+                    "id": f"{site_id}-{category}",
+                    "siteid": site_id,
+                    "category": category,
+                    "current": record.get("current", 0),
+                    "elimit": record.get("limit", 0),
+                    "available": record.get("available", 0),
+                    "efficiencygain": record.get("efficiencyGain", 0),
+                    "progress": record.get("progress", 0),
+                }
+            )
+        return converted_records
+
+    if not isinstance(raw_data, dict):
+        return []
+
+    payload = raw_data.get("payload") if isinstance(raw_data.get("payload"), dict) else raw_data
+    site_id = payload.get("siteId") or payload.get("siteid")
+    if not site_id:
+        return []
+
     converted_records = []
-    for record in raw_records:
+    for item in payload.get("experts") or []:
+        if not isinstance(item, dict):
+            continue
+        entry = item.get("entry") if isinstance(item.get("entry"), dict) else item
+        category = item.get("category") or entry.get("category")
+        if not category:
+            continue
         converted_records.append(
             {
-                "siteId": record.get("siteId"),
-                "category": record.get("category"),
-                "current": record.get("current"),
-                "limit": record.get("limit"),
-                "available": record.get("available"),
-                "efficiencyGain": record.get("efficiencyGain"),
-                "progress": record.get("progress"),
+                "id": f"{site_id}-{category}",
+                "siteid": site_id,
+                "category": category,
+                "current": entry.get("current", 0),
+                "elimit": entry.get("limit", 0),
+                "available": entry.get("available", 0),
+                "efficiencygain": entry.get("efficiencyGain", 0),
+                "progress": entry.get("progress", 0),
             }
         )
     return converted_records

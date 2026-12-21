@@ -11,6 +11,7 @@ WITH parsed_brokers AS (
         SPLIT_PART(ticker, '.', 1) AS material_ticker,
         SPLIT_PART(ticker, '.', 2) AS exchange_code,
         priceaverage, askamount, askprice, bidamount, bidprice,
+        traded,
         xata_updatedat
     FROM cx_brokers
     WHERE ticker IS NOT NULL AND POSITION('.' IN ticker) > 0
@@ -59,6 +60,33 @@ mm_totals AS (
         ON pb.brokermaterialid = s.brokermaterialid 
        AND s.tradername = 'Insitor Cooperative Market Maker'
     GROUP BY pb.material_ticker
+),
+sell_depth AS (
+    SELECT
+        pb.brokermaterialid,
+        COALESCE(SUM(s.amount) FILTER (
+            WHERE s.amount > 0
+              AND s.priceamount > 0
+              AND (
+                  s.tradername = 'Insitor Cooperative Market Maker'
+                  OR COALESCE(NULLIF(hs.avg_7d, 0), NULLIF(hs.avg_30d, 0), NULLIF(pb.priceaverage, 0), NULLIF(pb.askprice, 0)) IS NULL
+                  OR s.priceamount <= COALESCE(NULLIF(hs.avg_7d, 0), NULLIF(hs.avg_30d, 0), NULLIF(pb.priceaverage, 0), NULLIF(pb.askprice, 0)) * 2.5
+              )
+        ), 0) AS real_ask_depth,
+        COALESCE(SUM(s.amount) FILTER (
+            WHERE s.amount > 0
+              AND s.priceamount > 0
+              AND s.tradername IS DISTINCT FROM 'Insitor Cooperative Market Maker'
+              AND COALESCE(NULLIF(hs.avg_7d, 0), NULLIF(hs.avg_30d, 0), NULLIF(pb.priceaverage, 0), NULLIF(pb.askprice, 0)) IS NOT NULL
+              AND s.priceamount > COALESCE(NULLIF(hs.avg_7d, 0), NULLIF(hs.avg_30d, 0), NULLIF(pb.priceaverage, 0), NULLIF(pb.askprice, 0)) * 2.5
+        ), 0) AS filtered_ask_amt
+    FROM parsed_brokers pb
+    LEFT JOIN history_stats hs
+        ON pb.material_ticker = hs.material_ticker
+       AND pb.exchange_code = hs.exchange_code
+    LEFT JOIN cx_brokers_sell_orders s
+        ON pb.brokermaterialid = s.brokermaterialid
+    GROUP BY pb.brokermaterialid
 )
 SELECT
     pb.material_ticker AS "Ticker",
@@ -75,6 +103,9 @@ SELECT
     MAX(CASE WHEN pb.exchange_code = 'AI1' THEN pb.bidamount END) AS "AI1-BidAmt",
     MAX(CASE WHEN pb.exchange_code = 'AI1' THEN pb.bidprice END) AS "AI1-BidPrice",
     MAX(CASE WHEN pb.exchange_code = 'AI1' THEN pb.bidamount END) AS "AI1-BidAvail",
+    MAX(CASE WHEN pb.exchange_code = 'AI1' THEN pb.traded END) AS "AI1-Traded",
+    MAX(CASE WHEN pb.exchange_code = 'AI1' THEN sd.real_ask_depth END) AS "AI1-AskDepth",
+    MAX(CASE WHEN pb.exchange_code = 'AI1' THEN sd.filtered_ask_amt END) AS "AI1-FilteredAskAmt",
     
     -- CI1
     MAX(CASE WHEN pb.exchange_code = 'CI1' THEN pb.priceaverage END) AS "CI1-Average",
@@ -86,6 +117,9 @@ SELECT
     MAX(CASE WHEN pb.exchange_code = 'CI1' THEN pb.bidamount END) AS "CI1-BidAmt",
     MAX(CASE WHEN pb.exchange_code = 'CI1' THEN pb.bidprice END) AS "CI1-BidPrice",
     MAX(CASE WHEN pb.exchange_code = 'CI1' THEN pb.bidamount END) AS "CI1-BidAvail",
+    MAX(CASE WHEN pb.exchange_code = 'CI1' THEN pb.traded END) AS "CI1-Traded",
+    MAX(CASE WHEN pb.exchange_code = 'CI1' THEN sd.real_ask_depth END) AS "CI1-AskDepth",
+    MAX(CASE WHEN pb.exchange_code = 'CI1' THEN sd.filtered_ask_amt END) AS "CI1-FilteredAskAmt",
     
     -- CI2
     MAX(CASE WHEN pb.exchange_code = 'CI2' THEN pb.priceaverage END) AS "CI2-Average",
@@ -97,6 +131,9 @@ SELECT
     MAX(CASE WHEN pb.exchange_code = 'CI2' THEN pb.bidamount END) AS "CI2-BidAmt",
     MAX(CASE WHEN pb.exchange_code = 'CI2' THEN pb.bidprice END) AS "CI2-BidPrice",
     MAX(CASE WHEN pb.exchange_code = 'CI2' THEN pb.bidamount END) AS "CI2-BidAvail",
+    MAX(CASE WHEN pb.exchange_code = 'CI2' THEN pb.traded END) AS "CI2-Traded",
+    MAX(CASE WHEN pb.exchange_code = 'CI2' THEN sd.real_ask_depth END) AS "CI2-AskDepth",
+    MAX(CASE WHEN pb.exchange_code = 'CI2' THEN sd.filtered_ask_amt END) AS "CI2-FilteredAskAmt",
     
     -- NC1
     MAX(CASE WHEN pb.exchange_code = 'NC1' THEN pb.priceaverage END) AS "NC1-Average",
@@ -108,6 +145,9 @@ SELECT
     MAX(CASE WHEN pb.exchange_code = 'NC1' THEN pb.bidamount END) AS "NC1-BidAmt",
     MAX(CASE WHEN pb.exchange_code = 'NC1' THEN pb.bidprice END) AS "NC1-BidPrice",
     MAX(CASE WHEN pb.exchange_code = 'NC1' THEN pb.bidamount END) AS "NC1-BidAvail",
+    MAX(CASE WHEN pb.exchange_code = 'NC1' THEN pb.traded END) AS "NC1-Traded",
+    MAX(CASE WHEN pb.exchange_code = 'NC1' THEN sd.real_ask_depth END) AS "NC1-AskDepth",
+    MAX(CASE WHEN pb.exchange_code = 'NC1' THEN sd.filtered_ask_amt END) AS "NC1-FilteredAskAmt",
     
     -- NC2
     MAX(CASE WHEN pb.exchange_code = 'NC2' THEN pb.priceaverage END) AS "NC2-Average",
@@ -119,6 +159,9 @@ SELECT
     MAX(CASE WHEN pb.exchange_code = 'NC2' THEN pb.bidamount END) AS "NC2-BidAmt",
     MAX(CASE WHEN pb.exchange_code = 'NC2' THEN pb.bidprice END) AS "NC2-BidPrice",
     MAX(CASE WHEN pb.exchange_code = 'NC2' THEN pb.bidamount END) AS "NC2-BidAvail",
+    MAX(CASE WHEN pb.exchange_code = 'NC2' THEN pb.traded END) AS "NC2-Traded",
+    MAX(CASE WHEN pb.exchange_code = 'NC2' THEN sd.real_ask_depth END) AS "NC2-AskDepth",
+    MAX(CASE WHEN pb.exchange_code = 'NC2' THEN sd.filtered_ask_amt END) AS "NC2-FilteredAskAmt",
     
     -- IC1
     MAX(CASE WHEN pb.exchange_code = 'IC1' THEN pb.priceaverage END) AS "IC1-Average",
@@ -130,11 +173,15 @@ SELECT
     MAX(CASE WHEN pb.exchange_code = 'IC1' THEN pb.bidamount END) AS "IC1-BidAmt",
     MAX(CASE WHEN pb.exchange_code = 'IC1' THEN pb.bidprice END) AS "IC1-BidPrice",
     MAX(CASE WHEN pb.exchange_code = 'IC1' THEN pb.bidamount END) AS "IC1-BidAvail",
+    MAX(CASE WHEN pb.exchange_code = 'IC1' THEN pb.traded END) AS "IC1-Traded",
+    MAX(CASE WHEN pb.exchange_code = 'IC1' THEN sd.real_ask_depth END) AS "IC1-AskDepth",
+    MAX(CASE WHEN pb.exchange_code = 'IC1' THEN sd.filtered_ask_amt END) AS "IC1-FilteredAskAmt",
     
     MAX(pb.xata_updatedat) AS "last_update"
 FROM parsed_brokers pb
 LEFT JOIN history_stats hs ON pb.material_ticker = hs.material_ticker
 LEFT JOIN mm_totals mm ON pb.material_ticker = mm.material_ticker
+LEFT JOIN sell_depth sd ON pb.brokermaterialid = sd.brokermaterialid
 WHERE ($1::text[] IS NULL OR cardinality($1::text[]) = 0 OR pb.material_ticker = ANY($1::text[]))
   AND ($3::text IS NULL OR $3::text = '' OR pb.exchange_code = UPPER($3) OR pb.material_ticker = UPPER(SPLIT_PART($3, '.', 1)))
 GROUP BY pb.material_ticker, mm.mm_buy_sum, mm.mm_sell_sum
@@ -166,4 +213,4 @@ async def fetch_pivoted_market_data(
         logger.error(
             f"Database error fetching pivoted market data: {e}", exc_info=True
         )
-        raise
+        raise

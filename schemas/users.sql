@@ -5,6 +5,7 @@
 CREATE TABLE IF NOT EXISTS users (
     email TEXT,
     fioapikey TEXT,
+    prunplannerapikey TEXT,
     isverified BOOLEAN DEFAULT false,
     password_hash TEXT,
     type TEXT DEFAULT 'user'::character varying,

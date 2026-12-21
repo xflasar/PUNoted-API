@@ -49,16 +49,17 @@ class BuildingsService:
             storage_weight = None
             storage_volume = None
 
-            if raw_db_type == "STORAGE" or ticker in ["STO", "STA", "LST"]:
-                if ticker == "STA":
-                    storage_weight = 500
-                    storage_volume = 500
-                elif ticker == "STO":
-                    storage_weight = 1000
-                    storage_volume = 1000
-                elif ticker == "LST":
-                    storage_weight = 2000
-                    storage_volume = 2000
+            if raw_db_type == "STORAGE" or ticker in ["STO", "STA", "STE", "STV", "STW", "LST"]:
+                storage_caps = {
+                    "STA": (2500, 2500),
+                    "STO": (5000, 5000),
+                    "STV": (2500, 7500),
+                    "STW": (7500, 2500),
+                    "STE": (10000, 10000),
+                    "LST": (2000, 2000),
+                }
+                if ticker in storage_caps:
+                    storage_weight, storage_volume = storage_caps[ticker]
                 else:
                     storage_weight = 500
                     storage_volume = 500

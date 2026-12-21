@@ -37,6 +37,7 @@ class InternalMaterialDTO(BaseModel):
     ticker: str
     name: str
     resource: bool
+    category: Optional[str] = None
     inputRecipes: List[InputRecipeDTO]
     requiredFor: List[str] # Used by frontend to determine if it's an end-product
     production_building: Optional[str] = None

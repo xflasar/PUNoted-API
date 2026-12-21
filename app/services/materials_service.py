@@ -34,6 +34,7 @@ class MaterialsService:
                     processes_map[pid]['outputs'].append(io_obj)
 
         material_input_recipes = defaultdict(list)
+        material_seen_recipe_ids = defaultdict(set)
         material_required_for = defaultdict(list)
         material_primary_building = {}
 
@@ -45,7 +46,9 @@ class MaterialsService:
 
             for out in proc['outputs']:
                 ticker = out.ticker
-                material_input_recipes[ticker].append(recipe_dto)
+                if pid not in material_seen_recipe_ids[ticker]:
+                    material_seen_recipe_ids[ticker].add(pid)
+                    material_input_recipes[ticker].append(recipe_dto)
                 if ticker not in material_primary_building:
                     material_primary_building[ticker] = proc['madeIn']
 
@@ -61,10 +64,15 @@ class MaterialsService:
             if not ticker:
                 continue
 
-            recipes = material_input_recipes.get(ticker, [])
+            recipes = list(material_input_recipes.get(ticker, []))
 
-            # --- SYNTHETIC RECIPE FOR STARTER NODES ---
-            if is_resource and len(recipes) == 0:
+            # --- SYNTHETIC EXTRACTION RECIPE FOR ALL EXTRACTABLE RESOURCES ---
+            # Include dual-source resources (e.g. SIO) that also have manufacturing recipes.
+            has_ext_recipe = any(
+                (r.madeIn or "").upper() in ("EXT", "RIG", "COL")
+                for r in recipes
+            )
+            if is_resource and not has_ext_recipe:
 
                 # Determine the building type based on material category and base runtime
                 cat = (m.get('category') or "").upper()
@@ -90,21 +98,11 @@ class MaterialsService:
                 )
                 recipes.append(synthetic_recipe)
 
-                # Guess the building based on category if you have it (Solid->EXT, Liquid->RIG, Gas->COL).
-                # If not, leave it None and let the user pick in the Base Manager.
-                if ticker not in material_primary_building:
-                    cat = (m.get('category') or "").upper()
-                    if "LIQUID" in cat:
-                        material_primary_building[ticker] = "RIG"
-                    elif "GAS" in cat:
-                        material_primary_building[ticker] = "COL"
-                    else:
-                        material_primary_building[ticker] = "EXT"
-
             dtos.append(InternalMaterialDTO(
                 ticker=ticker,
                 name=m['name'] or ticker,
                 resource=is_resource,
+                category=m.get('category'),
                 inputRecipes=recipes,
                 requiredFor=material_required_for.get(ticker, []),
                 production_building=material_primary_building.get(ticker)

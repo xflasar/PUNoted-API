@@ -23,6 +23,13 @@ CSV_HEADERS = [
     "IC1-Average", "IC1-7dAvg", "IC1-30dAvg", "IC1-AskAmt", "IC1-AskPrice", "IC1-AskAvail", "IC1-BidAmt", "IC1-BidPrice", "IC1-BidAvail",
 ]
 
+# Extra depth/volume keys exposed only in JSON (keeps CSV_HEADERS backwards-compatible)
+JSON_EXTRA_HEADERS = [
+    f"{ex}-{col}"
+    for ex in ("AI1", "CI1", "CI2", "NC1", "NC2", "IC1")
+    for col in ("Traded", "AskDepth", "FilteredAskAmt")
+]
+
 async def generate_market_data_csv(db, cx: str) -> str:
     try:
         cache_key = "cx_prices_csv_data"
@@ -102,7 +109,7 @@ async def generate_json_data(
 
         for record in records:
             row_dict: Dict[str, Any] = {}
-            for header in CSV_HEADERS:
+            for header in (*CSV_HEADERS, *JSON_EXTRA_HEADERS):
                 if header == "last_update":
                     continue
 
