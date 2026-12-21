@@ -119,9 +119,10 @@ async def repo_get_user_plan_role(conn, plan_id: str, accountid: str) -> Optiona
                       AND EXISTS (
                           SELECT 1
                           FROM jsonb_array_elements(COALESCE(sec->'members', '[]'::jsonb)) sm
-                          WHERE sm->>'accountid' = $2::text AND sm->>'role' = 'viewer'
+                          WHERE sm->>'accountid' = $2::text
+                            AND sm->>'role' = 'viewer'
+                            AND COALESCE(sm->>'status', 'accepted') = 'accepted'
                       )
-                      AND COALESCE(sec->'viewerEnabledPlanIds', '[]'::jsonb) ? bp.id::text
                 ) THEN 'viewer'
                 ELSE NULL
             END AS effective_role
@@ -707,7 +708,7 @@ async def repo_get_planner_bootstrap(conn, accountid: str) -> Dict[str, Any]:
                                sm->>'role' = 'admin'
                                OR (
                                    sm->>'role' = 'viewer'
-                                   AND COALESCE(sec->'viewerEnabledPlanIds', '[]'::jsonb) ? bp.id::text
+                                   AND COALESCE(sm->>'status', 'accepted') = 'accepted'
                                )
                            )
                      )
@@ -720,9 +721,9 @@ async def repo_get_planner_bootstrap(conn, accountid: str) -> Dict[str, Any]:
     )
 
     raw_plans = [_serialize_record(r) for r in plan_rows]
-    # Enforce strict per-sector visibility:
+    # Enforce per-sector visibility:
     # - Sector owner/admin sees EVERY plan in that sector (gets editor role if not already owner)
-    # - Sector viewer ONLY sees plans they own, are directly shared on, or are in viewerEnabledPlanIds
+    # - Accepted sector viewer sees EVERY plan in that sector as read-only (viewer role) so graphs & links match 1:1
     plans: List[Dict[str, Any]] = []
     accessible_plan_ids_by_sector: Dict[str, set] = {}
     for p in raw_plans:
@@ -744,9 +745,8 @@ async def repo_get_planner_bootstrap(conn, accountid: str) -> Dict[str, Any]:
                     if p["role"] != "owner":
                         p["role"] = "editor"
                 elif srole == "viewer":
-                    enabled = pid in (sec.get("viewerEnabledPlanIds") or [])
-                    if not is_direct and not enabled:
-                        continue
+                    if p["role"] not in ("owner", "editor"):
+                        p["role"] = "viewer"
                 elif not is_direct and not is_emp_member:
                     continue
             plans.append(p)
@@ -796,9 +796,8 @@ async def repo_get_planner_bootstrap(conn, accountid: str) -> Dict[str, Any]:
                     if p["role"] != "owner":
                         p["role"] = "editor"
                 elif meta["role"] == "viewer":
-                    enabled = pid in (meta["sector"].get("viewerEnabledPlanIds") or [])
-                    if not is_plan_owner and not is_direct and not enabled:
-                        continue
+                    if p["role"] not in ("owner", "editor"):
+                        p["role"] = "viewer"
                 meta["planIds"].append(pid)
                 plans.append(p)
             elif is_plan_owner or is_direct:
@@ -875,6 +874,7 @@ async def repo_get_planner_bootstrap(conn, accountid: str) -> Dict[str, Any]:
             list(coop_linked_by_pid.keys()),
         )
         added_locked: Dict[str, set] = {}
+        accessible_plan_ids = {str(p.get("id") or "") for p in plans}
         for sr in stub_rows:
             spid = str(sr["id"])
             seid = str(sr["empire_id"])
@@ -905,7 +905,7 @@ async def repo_get_planner_bootstrap(conn, accountid: str) -> Dict[str, Any]:
                 mult = 1
             for mkey in target_mkeys:
                 meta = shared_sector_meta.get(mkey)
-                if not meta or spid in meta["planIds"]:
+                if not meta or spid in meta["planIds"] or spid in accessible_plan_ids:
                     continue
                 seen_for_meta = added_locked.setdefault(mkey, set())
                 if spid in seen_for_meta:
@@ -1119,9 +1119,10 @@ async def repo_get_plan(conn, plan_id: str, accountid: str) -> Optional[Dict[str
                       AND EXISTS (
                           SELECT 1
                           FROM jsonb_array_elements(COALESCE(sec->'members', '[]'::jsonb)) sm
-                          WHERE sm->>'accountid' = $2::text AND sm->>'role' = 'viewer'
+                          WHERE sm->>'accountid' = $2::text
+                            AND sm->>'role' = 'viewer'
+                            AND COALESCE(sm->>'status', 'accepted') = 'accepted'
                       )
-                      AND COALESCE(sec->'viewerEnabledPlanIds', '[]'::jsonb) ? bp.id::text
                 ) THEN 'viewer'
                 WHEN bp.is_public = true THEN 'viewer'
                 ELSE NULL
