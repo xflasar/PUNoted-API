@@ -149,11 +149,19 @@ async def get_user_profile(
                 cd.headquartersid,
                 cd.startinglocationplanetid,
                 cd.startinglocationsystemid,
-                cd.countryid
+                cd.countryid,
+                hq.headquarterslevel,
+                hq.basepermits,
+                hq.usedbasepermits,
+                hq.additionalbasepermits,
+                hq.additionalproductionqueueslots,
+                hq.addressplanetid as hqplanetid,
+                hq.addresssystemid as hqsystemid
             FROM users_data ud
             LEFT JOIN currencies curr ON curr.id = ud.owncurrencyid
             LEFT JOIN corporations corp ON corp.id = ud.corporationid
             LEFT JOIN company_data cd ON cd.companyid = ud.companyid
+            LEFT JOIN headquarters hq ON hq.headquartersid::text = cd.headquartersid::text
             WHERE ud.userid = $1
             """,
             str(user["userdataid"]),

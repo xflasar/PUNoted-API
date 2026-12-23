@@ -1,4 +1,5 @@
 import json
+import math
 import re
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -447,14 +448,149 @@ def _normalize_chain_settings(raw: Any) -> Dict[str, Any]:
                 }
             )
 
+    # Material pricing rules: ticker -> { mode, cxPct, corpPct, contractPct, fixedPrice }
+    raw_mat_pricing = parsed.get("materialPricingRules") or {}
+    clean_mat_pricing: Dict[str, Dict[str, Any]] = {}
+    if isinstance(raw_mat_pricing, dict):
+        for raw_tkr, rule in raw_mat_pricing.items():
+            tkr = str(raw_tkr or "").strip().upper()
+            if not tkr or not isinstance(rule, dict):
+                continue
+            mode = str(rule.get("mode") or "default").strip().lower()
+            if mode not in ("default", "weighted", "fixed"):
+                continue
+            if mode == "default":
+                continue
+            if mode == "fixed":
+                try:
+                    fp = float(rule.get("fixedPrice", 0))
+                except (TypeError, ValueError):
+                    continue
+                if fp < 0 or not math.isfinite(fp):
+                    continue
+                clean_mat_pricing[tkr] = {"mode": "fixed", "fixedPrice": round(fp, 4)}
+            else:
+                try:
+                    cx_p = float(rule.get("cxPct") or 0)
+                    corp_p = float(rule.get("corpPct") or 0)
+                    ctr_p = float(rule.get("contractPct") or 0)
+                    fp = (
+                        float(rule.get("fixedPrice"))
+                        if rule.get("fixedPrice") is not None
+                        else 0.0
+                    )
+                except (TypeError, ValueError):
+                    continue
+                if (
+                    cx_p < 0
+                    or corp_p < 0
+                    or ctr_p < 0
+                    or fp < 0
+                    or not math.isfinite(cx_p + corp_p + ctr_p + fp)
+                ):
+                    continue
+                total_pct = cx_p + corp_p + ctr_p
+                if abs(total_pct - 100.0) > 0.5:
+                    continue
+                entry: Dict[str, Any] = {
+                    "mode": "weighted",
+                    "cxPct": round(cx_p, 2),
+                    "corpPct": round(corp_p, 2),
+                    "contractPct": round(ctr_p, 2),
+                }
+                if fp > 0:
+                    entry["fixedPrice"] = round(fp, 4)
+                clean_mat_pricing[tkr] = entry
+
+    # Named pricing presets (empire-scoped JSONB, shared across empire members)
+    raw_presets = parsed.get("pricingPresets") or []
+    clean_presets: List[Dict[str, Any]] = []
+    seen_preset_ids = set()
+    if isinstance(raw_presets, list):
+        for p in raw_presets:
+            if not isinstance(p, dict):
+                continue
+            pid = str(p.get("id") or "").strip()[:64]
+            name = str(p.get("name") or "").strip()[:80]
+            if not pid or pid in seen_preset_ids or not name:
+                continue
+            seen_preset_ids.add(pid)
+            def_tier = "corp" if str(p.get("defaultTier") or "").lower() == "corp" else "market"
+            p_rules = p.get("rules") if isinstance(p.get("rules"), dict) else {}
+            norm_p = _normalize_chain_settings({"materialPricingRules": p_rules})
+            clean_presets.append({
+                "id": pid,
+                "name": name,
+                "defaultTier": def_tier,
+                "rules": norm_p.get("materialPricingRules") or {},
+                "updatedAt": str(p.get("updatedAt") or ""),
+            })
+    active_preset_id = str(parsed.get("activePricingPresetId") or "").strip()[:64] or None
+    if active_preset_id and active_preset_id not in seen_preset_ids:
+        active_preset_id = None
+
     return {
         "inputSourcingRules": clean_inputs,
         "allocationRules": clean_alloc,
+        "materialPricingRules": clean_mat_pricing,
+        "pricingPresets": clean_presets,
+        "activePricingPresetId": active_preset_id,
         "planPriorities": clean_prio,
         "sectors": clean_sectors,
         "planSectors": clean_plan_sectors,
         "sectorTransfers": clean_transfers,
     }
+
+
+def validate_material_pricing_rules(raw_rules: Any) -> Optional[str]:
+    """Return an error message if materialPricingRules contains invalid entries, else None."""
+    if raw_rules is None:
+        return None
+    if not isinstance(raw_rules, dict):
+        return "materialPricingRules must be an object mapping tickers to pricing rules."
+    for raw_tkr, rule in raw_rules.items():
+        tkr = str(raw_tkr or "").strip().upper()
+        if not tkr:
+            return "materialPricingRules contains an empty ticker."
+        if not isinstance(rule, dict):
+            return f"Pricing rule for '{tkr}' must be an object."
+        mode = str(rule.get("mode") or "default").strip().lower()
+        if mode not in ("default", "weighted", "fixed"):
+            return f"Invalid pricing mode '{mode}' for '{tkr}'."
+        if mode == "fixed":
+            try:
+                fp = float(rule.get("fixedPrice", -1))
+            except (TypeError, ValueError):
+                return f"Invalid fixedPrice for '{tkr}'."
+            if not math.isfinite(fp) or fp < 0:
+                return f"fixedPrice for '{tkr}' must be a non-negative number."
+        elif mode == "weighted":
+            try:
+                cx_p = float(rule.get("cxPct") or 0)
+                corp_p = float(rule.get("corpPct") or 0)
+                ctr_p = float(rule.get("contractPct") or 0)
+                fp = (
+                    float(rule.get("fixedPrice"))
+                    if rule.get("fixedPrice") is not None
+                    else 0.0
+                )
+            except (TypeError, ValueError):
+                return f"Invalid channel weights or fixedPrice for '{tkr}'."
+            if (
+                not math.isfinite(cx_p)
+                or not math.isfinite(corp_p)
+                or not math.isfinite(ctr_p)
+                or not math.isfinite(fp)
+            ):
+                return f"Channel weights and fixedPrice for '{tkr}' must be finite numbers."
+            if cx_p < 0 or corp_p < 0 or ctr_p < 0:
+                return f"Channel weights for '{tkr}' cannot be negative."
+            if fp < 0:
+                return f"Contract fixedPrice for '{tkr}' cannot be negative."
+            total = cx_p + corp_p + ctr_p
+            if abs(total - 100.0) > 0.5:
+                return f"Channel weights for '{tkr}' must sum to 100% (got {total:.2f}%)."
+    return None
 
 
 def get_sector_role_for_user(
@@ -502,6 +638,9 @@ async def repo_update_empire_chain_settings(
     for field in (
         "inputSourcingRules",
         "allocationRules",
+        "materialPricingRules",
+        "pricingPresets",
+        "activePricingPresetId",
         "planPriorities",
         "sectors",
         "planSectors",

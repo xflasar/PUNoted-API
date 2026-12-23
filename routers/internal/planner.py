@@ -39,6 +39,7 @@ from repositories.planner_repo import (
     repo_get_empire_chain_settings,
     repo_get_plan,
     repo_update_empire_chain_settings,
+    validate_material_pricing_rules,
     repo_get_planner_bootstrap,
     repo_get_planets_catalog,
     repo_get_user_empire_role,
@@ -519,6 +520,9 @@ async def sync_live_sites(
 class UpdateChainSettingsRequest(BaseModel):
     inputSourcingRules: Optional[Dict[str, str]] = None
     allocationRules: Optional[Dict[str, Any]] = None
+    materialPricingRules: Optional[Dict[str, Any]] = None
+    pricingPresets: Optional[list] = None
+    activePricingPresetId: Optional[str] = None
     planPriorities: Optional[Dict[str, int]] = None
     sectors: Optional[list] = None
     planSectors: Optional[Dict[str, str]] = None
@@ -665,6 +669,11 @@ async def update_empire_chain_settings(
                         if str(cur_ps.get(pid) or "") == sid:
                             cur_ps.pop(pid, None)
                     patch["planSectors"] = cur_ps
+
+        if payload.materialPricingRules is not None:
+            mp_err = validate_material_pricing_rules(payload.materialPricingRules)
+            if mp_err:
+                raise HTTPException(status_code=422, detail=mp_err)
 
         updated = await repo_update_empire_chain_settings(
             conn,
